@@ -43,6 +43,15 @@ final class PlaybackProbeChecks {
             }
             actions.ui(()->PlaybackService.startQueue(activity,queue,0,0,65,false,false,"high"));
             check(held.started[0].await(8,TimeUnit.SECONDS),"first song did not open a probe socket");
+            actions.ui(()->{
+                check(service.snapshot().pauseAction()&&"准备音频".equals(service.snapshot().transportStatus()),
+                    "active preparation did not expose a pause action");
+                service.toggle();
+                check(!service.snapshot().pauseAction()&&"已暂停".equals(service.snapshot().transportStatus()),
+                    "pause during preparation did not expose a resume action");
+                service.toggle();
+                check(service.snapshot().pauseAction(),"resume during preparation did not restore the pause action");
+            });
             actions.ui(service::next);
             check(held.started[1].await(8,TimeUnit.SECONDS),"second song did not open a probe socket");
             actions.ui(service::next);
