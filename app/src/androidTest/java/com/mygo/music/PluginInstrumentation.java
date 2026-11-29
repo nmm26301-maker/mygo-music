@@ -68,7 +68,8 @@ public class PluginInstrumentation extends Instrumentation {
             OfflinePlaybackChecks.invoke(activity, "showLocalLibrary", new Class<?>[0]);
             local.filter.setText(expectedTitle);
         });
-        actions.helper.await(() -> {
+        try {
+            actions.helper.await(() -> {
             ArrayList<android.view.View> hits = new ArrayList<>();
             local.grid.findViewsWithText(hits, expectedTitle, android.view.View.FIND_VIEWS_WITH_TEXT);
             for (android.view.View hit : hits) {
@@ -80,6 +81,26 @@ public class PluginInstrumentation extends Instrumentation {
             }
             return false;
         }, "cached song title was clipped in the landscape library");
+        } catch (AssertionError failure) {
+            actions.ui(() -> {
+                android.graphics.Rect rect = new android.graphics.Rect();
+                StringBuilder detail = new StringBuilder("MYGO_CACHED_TITLE_GEOMETRY ");
+                detail.append("grid=").append(local.grid.getWidth()).append("x").append(local.grid.getHeight())
+                    .append(" shown=").append(local.grid.isShown()).append(" visible=").append(local.grid.getGlobalVisibleRect(rect))
+                    .append(" rect=").append(rect).append(" count=").append(local.grid.getCount());
+                for (int i=0;i<local.grid.getChildCount();i++){
+                    android.view.View card=local.grid.getChildAt(i);
+                    if(!(card instanceof android.view.ViewGroup))continue;
+                    android.view.View title=((android.view.ViewGroup)card).getChildAt(1);
+                    if(!(title instanceof android.widget.TextView))continue;
+                    detail.append(" title=").append(((android.widget.TextView)title).getText()).append(" size=")
+                        .append(title.getWidth()).append("x").append(title.getHeight()).append(" visible=")
+                        .append(title.getGlobalVisibleRect(rect)).append(" rect=").append(rect);
+                }
+                System.out.println(detail);
+            });
+            throw failure;
+        }
     }
     private void testBrowserLogin()throws Exception{
         ServerSocket server=new ServerSocket(0);Thread worker=new Thread(()->{try(Socket c=server.accept()){BufferedReader reader=new BufferedReader(new InputStreamReader(c.getInputStream()));String line;while((line=reader.readLine())!=null&&!line.isEmpty()){}byte[] body="<html><body>Test login completed</body></html>".getBytes("UTF-8");c.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: session_token=fixture; Path=/; HttpOnly\r\nContent-Length: "+body.length+"\r\nConnection: close\r\n\r\n").getBytes("US-ASCII"));c.getOutputStream().write(body);}catch(Exception ignored){}});worker.setDaemon(true);worker.start();String url="http://127.0.0.1:"+server.getLocalPort()+"/";fixture("login-fixture","export async function signIn({url}){const session=await host.webSignIn({url,cookiesOf:url,until:['session_token']});host.storage.set('session',session);return session;}export function saved(){return host.storage.get('session');}",new JSONArray().put("127.0.0.1")).dispose();getTargetContext().getSharedPreferences("library",0).edit().putBoolean("plugin_network_login-fixture",true).commit();Activity a=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));waitForIdleSync();PluginRuntime rt=new PluginRuntime(a,new File(getTargetContext().getCacheDir(),"login-fixture"));runtimes.add(rt);try{String answer=call(rt,"signIn",new JSONObject().put("url",url));check(new JSONObject(answer).getString("cookie").contains("session_token=fixture"),"browser cookie not returned");check(call(rt,"saved",new JSONObject()).contains("session_token=fixture"),"browser session not persisted");String[] cookie={null};runOnMainSync(()->cookie[0]=android.webkit.CookieManager.getInstance().getCookie(url));check(cookie[0]==null||cookie[0].isEmpty(),"temporary browser cookie leaked");}finally{rt.dispose();runOnMainSync(a::finish);server.close();}
