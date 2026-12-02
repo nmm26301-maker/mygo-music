@@ -18,7 +18,16 @@ final class AudioExperienceChecks {
     final Instrumentation test;final Context context;final CompletionChecks helper;
     AudioExperienceChecks(Instrumentation test){this.test=test;context=test.getTargetContext();helper=new CompletionChecks(test);}
     void check(boolean value,String message){if(!value)throw new AssertionError(message);}
-    Object invokeNotification(PlaybackService service)throws Exception{java.lang.reflect.Method method=PlaybackService.class.getDeclaredMethod("notification");method.setAccessible(true);return method.invoke(service);}
+    private boolean notificationShowsTimer(PlaybackService service){
+        NotificationManager manager=context.getSystemService(NotificationManager.class);
+        for(android.service.notification.StatusBarNotification record:manager.getActiveNotifications()){
+            Notification note=record.getNotification();
+            if(!service.token().equals(note.extras.getParcelable(Notification.EXTRA_MEDIA_SESSION)))continue;
+            CharSequence text=note.extras.getCharSequence(Notification.EXTRA_TEXT);
+            return text!=null&&text.toString().contains("定时");
+        }
+        return false;
+    }
     void run()throws Exception{
         SharedPreferences prefs=context.getSharedPreferences("library",0);PlaybackTone.Settings original=PlaybackTone.Settings.read(prefs);boolean normalization=prefs.getBoolean("normalize",true);String quality=prefs.getString("play_quality",AudioQuality.DEFAULT);
         File first=new File(context.getCacheDir(),"tone-first.wav"),second=new File(context.getCacheDir(),"tone-second.wav");for(File file:new File[]{first,second})try(FileOutputStream out=new FileOutputStream(file)){out.write(BackgroundPlaybackChecks.wav(30000));}
@@ -45,7 +54,9 @@ final class AudioExperienceChecks {
             check(PlaybackTone.Settings.read(prefs).preset()==1,"preset selection was not persisted before close");
             test.runOnMainSync(()->ui[0].dialog.dismiss());test.runOnMainSync(()->{ui[0]=new AudioExperienceDialog(activity,()->service[0]);ui[0].show();});test.waitForIdleSync();test.runOnMainSync(()->check(ui[0].enabled.isChecked()&&ui[0].presets.getSelectedItemPosition()==1,"reopened tone panel lost settings"));
             test.runOnMainSync(()->{ui[0].dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();});helper.await(()->!PlaybackTone.Settings.read(prefs).enabled&&service[0].snapshot().toneInfo.contains("未启用"),"restore original sound did not disable effect");
-            test.runOnMainSync(()->{service[0].setSleepTimer(3500,false);try{android.app.Notification notification=(android.app.Notification)invokeNotification(service[0]);check(notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("定时"),"notification hides the active sleep timer");}catch(Exception error){throw new RuntimeException(error);}service[0].next();});helper.await(()->service[0].snapshot().ready&&service[0].snapshot().playing&&service[0].snapshot().index==1,"countdown switch fixture did not start");helper.await(()->!service[0].snapshot().playing&&service[0].snapshot().sleepRemaining==0,"countdown did not pause after a track switch");
+            test.runOnMainSync(()->service[0].setSleepTimer(3500,false));
+            helper.await(()->notificationShowsTimer(service[0]),"posted notification hides the active sleep timer");
+            test.runOnMainSync(service[0]::next);helper.await(()->service[0].snapshot().ready&&service[0].snapshot().playing&&service[0].snapshot().index==1,"countdown switch fixture did not start");helper.await(()->!service[0].snapshot().playing&&service[0].snapshot().sleepRemaining==0,"countdown did not pause after a track switch");
             int pausedAt=service[0].snapshot().position;SystemClock.sleep(250);check(Math.abs(service[0].snapshot().position-pausedAt)<60,"sleep timer left the native audio clock running");
             test.runOnMainSync(()->{service[0].resume();service[0].setSleepTimer(700,false);service[0].setSleepTimer(0,false);});SystemClock.sleep(1000);check(service[0].snapshot().playing,"cancelled sleep timer still paused audio");
             test.runOnMainSync(()->{service[0].setSleepTimer(0,true);service[0].seek(29200);});helper.await(()->!service[0].snapshot().playing&&!service[0].snapshot().sleepAfterTrack,"end-of-track timer ignored repeat mode");check(service[0].snapshot().index==1,"end-of-track timer advanced the queue");
