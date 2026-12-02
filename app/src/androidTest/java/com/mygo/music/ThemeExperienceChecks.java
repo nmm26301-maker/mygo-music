@@ -32,6 +32,11 @@ final class ThemeExperienceChecks {
             visible(p.backTen,"dusk rewind");visible(p.forwardTen,"dusk fast-forward");
             if(landscape)check(p.artworkView.getRight()<=p.controls.getLeft(),"dusk columns overlap");
             else check(p.artworkView.getBottom()<=p.controls.getTop(),"dusk portrait cover overlaps controls");
+            if(p.duskLyric.isShown()){
+                visible(p.duskLyric,"dusk live lyric");
+                check(p.duskLyric.getTop()>=p.metadata.getBottom()&&p.duskLyric.getBottom()<=p.jumps.getTop(),
+                    "dusk live lyric overlaps metadata or jump controls");
+            }
         }
         if(landscape&&p.theme().equals("professional")&&p.body.getWidth()>=p.dp(580)){check(p.controls.getRight()<p.stage.getLeft(),"professional transport did not move into left column");check(p.stage.getHeight()>=p.dp(140),"professional lyrics still compressed into one short strip");}
     }

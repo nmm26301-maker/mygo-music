@@ -55,9 +55,13 @@ final class ThemeChecks {
    ui(()->{
     page[0].refresh();
     check("沿着旋律慢慢走".contentEquals(page[0].duskLyric.getText()),"dusk did not show the current lyric");
-    actions.seekEvent(page[0].progress,MotionEvent.ACTION_DOWN,.24f);
+    actions.seekEvent(page[0].progress,MotionEvent.ACTION_DOWN,.12f);
     actions.seekEvent(page[0].progress,MotionEvent.ACTION_MOVE,.24f);
-    check("在每个安静的夜晚".contentEquals(page[0].transportStatus.getText()),"drag did not show target lyric");
+    CharSequence preview=page[0].duskLyric.isShown()?page[0].duskLyric.getText():page[0].transportStatus.getText();
+    check("在每个安静的夜晚".contentEquals(preview),
+        "drag did not show target lyric: "+preview+" slider="+page[0].progress.getProgress());
+    if(page[0].duskLyric.isShown())check("松手跳转".contentEquals(page[0].transportStatus.getText()),
+        "wide dusk repeated the lyric in the transport status");
     check(Math.abs(service.snapshot().position-5000)<180,"drag preview changed the native position");
     actions.seekEvent(page[0].progress,MotionEvent.ACTION_CANCEL,.24f);
     check(page[0].transportStatus.getText().length()==0,"cancel retained the lyric preview");
