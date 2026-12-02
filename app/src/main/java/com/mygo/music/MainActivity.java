@@ -627,7 +627,7 @@ public class MainActivity extends Activity {
     private void ensureLyricsStage(){
         if(lyricsStage!=null&&lyricsStage.isShowing())return;
         LyricsStageDialog page=new LyricsStageDialog(this,new LyricsStageDialog.Host(){
-            public long position(){return positionMs();}public long duration(){return durationMs();}public int buffered(){return playbackService==null?0:playbackService.snapshot().buffered;}
+            public long position(){return positionMs();}public long duration(){PlaybackService.Snapshot state=playbackSnapshot;return state!=null&&state.ready&&!state.live?state.duration:0;}public long generation(){return playbackSnapshot==null?-1:playbackSnapshot.generation;}public int buffered(){return playbackService==null?0:playbackService.snapshot().buffered;}
             public boolean playing(){return playbackService!=null&&playbackService.snapshot().playing;}
             public void seek(long position){seekPlayback((int)Math.min(Integer.MAX_VALUE,Math.max(0,position)));}
             public void toggle(){MainActivity.this.toggle();}public void next(){MainActivity.this.next();}public void previous(){MainActivity.this.previous();}

@@ -52,6 +52,18 @@ final class ThemeChecks {
    ui(()->{page[0].setTheme("dusk",true);service.pause();service.seek(5000);});
    helper.await(()->Math.abs(service.snapshot().position-5000)<180&&page[0].forwardTen.isShown(),
        "dusk jump controls unavailable after seeking");
+   ui(()->{
+    page[0].refresh();
+    check("沿着旋律慢慢走".contentEquals(page[0].duskLyric.getText()),"dusk did not show the current lyric");
+    actions.seekEvent(page[0].progress,MotionEvent.ACTION_DOWN,.24f);
+    actions.seekEvent(page[0].progress,MotionEvent.ACTION_MOVE,.24f);
+    check("在每个安静的夜晚".contentEquals(page[0].transportStatus.getText()),"drag did not show target lyric");
+    check(Math.abs(service.snapshot().position-5000)<180,"drag preview changed the native position");
+    actions.seekEvent(page[0].progress,MotionEvent.ACTION_CANCEL,.24f);
+    check(page[0].transportStatus.getText().length()==0,"cancel retained the lyric preview");
+    check(Math.abs(service.snapshot().position-5000)<180,"cancel committed the preview");
+   });
+   System.out.println("MYGO_LYRIC_SCRUB_OK: current line, target line, no playback seek before release, cancel restores status");
    ui(()->page[0].forwardTen.performClick());
    helper.await(()->Math.abs(service.snapshot().position-15000)<180,"dusk fast-forward did not seek ten seconds");
    ui(()->page[0].backTen.performClick());

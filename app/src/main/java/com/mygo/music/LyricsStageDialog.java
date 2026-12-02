@@ -11,7 +11,7 @@ import android.widget.*;
 /** Controls use the same service clock and transport as the notification and native player. */
 final class LyricsStageDialog extends Dialog {
     interface Host extends LyricsStageView.Clock {
-        default int buffered(){return 0;}long duration();void toggle();void previous();void next();void refresh();void importLyrics();default void quality(){}default void sleep(){}default String sleepStatus(){return "";}
+        default int buffered(){return 0;}default long generation(){return 0;}long duration();void toggle();void previous();void next();void refresh();void importLyrics();default void quality(){}default void sleep(){}default String sleepStatus(){return "";}
     }
     private final Host host;
     final LyricsTiming timing;
@@ -21,12 +21,13 @@ final class LyricsStageDialog extends Dialog {
     final SeekBar progress;
     private final TextView title,badge,time;
     private final Button play,coverMode;
-    private boolean touching,seekCancelled;private String seekTrack="";private long seekDuration,seekPreview;
+    private boolean touching,seekCancelled;private String seekTrack="";private long seekDuration,seekPreview,seekGeneration;
+    private String lyricBadge="正在获取歌词";
     private LyricsAppearance appearance;
     private AlertDialog appearanceDialog;
     private AlertDialog timingDialog;
     String trackUri="";
-    private final Runnable tick=new Runnable(){public void run(){if(!isShowing())return;long duration=host.duration(),position=host.position();if(!touching){progress.setSecondaryProgress(Math.max(0,Math.min(100,host.buffered()))*100);progress.setProgress(duration>0?(int)Math.min(10000,position*10000/duration):0);showTime(position,duration);}play.setText(host.playing()?"暂停":"播放");play.setContentDescription(host.playing()?"暂停播放":"开始播放");body.setPlaying(host.playing());if(host.playing())getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);stage.invalidate();handler.postDelayed(this,100);}};
+    private final Runnable tick=new Runnable(){public void run(){if(!isShowing())return;long duration=host.duration(),position=host.position();progress.setEnabled(duration>0);if(touching&&!sameSeek())seekCancelled=true;if(!touching||seekCancelled){showBadge(lyricBadge);progress.setSecondaryProgress(Math.max(0,Math.min(100,host.buffered()))*100);progress.setProgress(duration>0?(int)Math.min(10000,position*10000/duration):0);showTime(position,duration);}play.setText(host.playing()?"暂停":"播放");play.setContentDescription(host.playing()?"暂停播放":"开始播放");body.setPlaying(host.playing());if(host.playing())getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);stage.invalidate();handler.postDelayed(this,100);}};
     LyricsStageDialog(Activity activity,Host host){
         super(activity,android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);this.host=host;appearance=LyricsAppearance.read(activity.getSharedPreferences("library",0));try{appearance.systemReduceMotion=android.provider.Settings.Global.getFloat(activity.getContentResolver(),android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0;}catch(Exception ignored){}timing=new LyricsTiming(host,activity.getSharedPreferences("library",0));stage=new LyricsStageView(activity,timing);stage.setBackdrop(false);body=new LyricsPlayerBody(activity,stage);body.setAlbumEnabled(appearance.album);
         LinearLayout root=new LinearLayout(activity);root.setOrientation(1);root.setPadding(dp(16),dp(5),dp(16),dp(4));
@@ -41,17 +42,24 @@ final class LyricsStageDialog extends Dialog {
         root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         progress=new SeekBar(activity);progress.setContentDescription("歌词播放进度");progress.setMax(10000);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xffd7def2));progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x446c7593));progress.setThumbTintList(android.content.res.ColorStateList.valueOf(0xffe9edfb));root.addView(progress,new LinearLayout.LayoutParams(-1,dp(22)));
         progress.setOnTouchListener((view,event)->{if(event.getActionMasked()==MotionEvent.ACTION_DOWN)seekCancelled=false;else if(event.getActionMasked()==MotionEvent.ACTION_CANCEL)seekCancelled=true;return false;});
-        progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar bar,int value,boolean user){if(!user)return;long duration=touching?seekDuration:host.duration();long position=duration*value/10000;if(touching){seekPreview=position;showTime(position,duration);}else if(duration>0){host.seek(position);stage.follow();}}public void onStartTrackingTouch(SeekBar bar){touching=true;seekTrack=trackUri;seekDuration=host.duration();seekPreview=seekDuration*bar.getProgress()/10000;}public void onStopTrackingTouch(SeekBar bar){boolean commit=touching&&!seekCancelled&&seekDuration>0&&seekTrack.equals(trackUri);touching=false;if(commit){host.seek(seekPreview);stage.follow();}showTime(host.position(),host.duration());stage.invalidate();}});
+        progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar bar,int value,boolean user){if(!user)return;long duration=touching?seekDuration:host.duration();long position=duration*value/10000;if(touching){if(!seekCancelled&&sameSeek()){
+            seekPreview=position;showTime(position,duration);
+            showBadge(timing.seekLabel(stage.timeline(),position));
+        }}else if(duration>0){host.seek(position);stage.follow();}}public void onStartTrackingTouch(SeekBar bar){touching=true;seekTrack=trackUri;seekGeneration=host.generation();seekDuration=host.duration();seekPreview=seekDuration*bar.getProgress()/10000;}public void onStopTrackingTouch(SeekBar bar){boolean commit=touching&&!seekCancelled&&seekDuration>0&&sameSeek();touching=false;showBadge(lyricBadge);if(commit){host.seek(seekPreview);stage.follow();}showTime(host.position(),host.duration());stage.invalidate();}});
         LinearLayout controls=new LinearLayout(activity);controls.setGravity(Gravity.CENTER_VERTICAL);time=label("00:00 / 00:00",12);time.setMaxLines(2);time.setEllipsize(android.text.TextUtils.TruncateAt.END);time.setOnClickListener(v->host.sleep());controls.addView(time,new LinearLayout.LayoutParams(0,dp(40),1));
         Button previous=button("上一首");controls.addView(previous,new LinearLayout.LayoutParams(dp(76),dp(40)));previous.setOnClickListener(v->host.previous());play=button("播放");LyricsPlayerBody.surface(play,0xffe5eafa,dp(20));play.setTextColor(0xff182138);controls.addView(play,new LinearLayout.LayoutParams(dp(72),dp(40)));play.setOnClickListener(v->{host.toggle();stage.invalidate();});Button next=button("下一首");controls.addView(next,new LinearLayout.LayoutParams(dp(76),dp(40)));next.setOnClickListener(v->host.next());root.addView(controls,new LinearLayout.LayoutParams(-1,dp(40)));
         setContentView(root);setOnShowListener(d->{getWindow().setLayout(-1,-1);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);stage.setAppearance(appearance);handler.post(tick);});
     }
+    private boolean sameSeek(){
+        return host.duration()>0&&seekGeneration==host.generation()&&seekTrack.equals(trackUri);
+    }
+    private void showBadge(String text){if(!text.contentEquals(badge.getText()))badge.setText(text);}
     private void showTime(long position,long duration){String sleep=host.sleepStatus();String text=format(position)+" / "+format(duration)+(sleep.isEmpty()?"":"\n"+sleep);if(!text.contentEquals(time.getText()))time.setText(text);time.setContentDescription(text+"，点按设置定时暂停");}
     private int dp(float value){return (int)(value*getContext().getResources().getDisplayMetrics().density+.5f);}
     private TextView label(String text,int size){TextView view=new TextView(getContext());view.setText(text);view.setTextSize(size);view.setTextColor(Color.WHITE);view.setGravity(Gravity.CENTER_VERTICAL);return view;}
     private Button button(String text){Button button=new Button(getContext());button.setText(text);button.setTextSize(13);button.setTextColor(0xffe5eafa);button.setAllCaps(false);button.setPadding(0,0,0,0);button.setMinHeight(0);button.setMinimumHeight(0);button.setMinWidth(0);button.setMinimumWidth(0);LyricsPlayerBody.surface(button,Color.TRANSPARENT,dp(18));return button;}
     void setTrack(String uri,String name){if(!uri.equals(trackUri))seekCancelled=true;if(!uri.equals(trackUri)&&timingDialog!=null)timingDialog.dismiss();if(!uri.equals(trackUri))setArtwork(null);trackUri=uri;timing.select(uri);title.setText(name);body.setTitle(name);setTimeline(LyricsTimeline.empty());setMessage("正在获取歌词");}
-    void setTimeline(LyricsTimeline value){stage.setTimeline(value);badge.setText(value.lines.isEmpty()?"暂无歌词":value.wordTimed?(value.estimatedWordTiming?"逐字歌词 · 部分时间按行推算":"逐字歌词 · 点击歌词可跳转"):value.timed?"逐行歌词 · 此来源未提供逐字时间":"文本歌词 · 此来源未提供时间轴");}
+    void setTimeline(LyricsTimeline value){stage.setTimeline(value);lyricBadge=value.lines.isEmpty()?"暂无歌词":value.wordTimed?(value.estimatedWordTiming?"逐字歌词 · 部分时间按行推算":"逐字歌词 · 点击歌词可跳转"):value.timed?"逐行歌词 · 此来源未提供逐字时间":"文本歌词 · 此来源未提供时间轴";showBadge(lyricBadge);}
     void setMessage(String message){stage.setMessage(message);}
     void setArtwork(Bitmap bitmap){stage.setArtwork(bitmap);body.setArtwork(bitmap);}
     void applyAppearance(LyricsAppearance value){appearance=value.copy();appearance.save(getContext().getSharedPreferences("library",0));stage.setAppearance(appearance);body.setAlbumEnabled(appearance.album);coverMode.setText(appearance.album?"纯歌词":"封面");}

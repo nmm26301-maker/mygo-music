@@ -22,6 +22,16 @@ final class LyricsTiming implements LyricsStageView.Clock {
         JSONObject values;try{values=new JSONObject(preferences.getString("lyrics_offsets","{}"));}catch(Exception ignored){values=new JSONObject();}
         try{if(offset==0)values.remove(track);else values.put(track,offset);preferences.edit().putString("lyrics_offsets",values.toString()).apply();}catch(Exception ignored){}
     }
+    String lineAt(LyricsTimeline timeline,long audioPosition){
+        int index=timeline.active(audioPosition-offset);
+        if(index<0)return "";
+        LyricsTimeline.Line line=timeline.lines.get(index);
+        return audioPosition-offset<line.end?line.text:"";
+    }
+    String seekLabel(LyricsTimeline timeline,long audioPosition){
+        String line=lineAt(timeline,audioPosition);
+        return line.isEmpty()?"松手跳转":line;
+    }
     public long position(){return audio.position()-offset;}
     public boolean playing(){return audio.playing();}
     public void seek(long lyricPosition){audio.seek(Math.max(0,lyricPosition+offset));}
