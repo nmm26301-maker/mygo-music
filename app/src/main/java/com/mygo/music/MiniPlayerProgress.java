@@ -105,7 +105,7 @@ final class MiniPlayerProgress extends LinearLayout {
     }
 
     private static boolean seekable(PlaybackService.Snapshot state) {
-        return state != null && state.ready && !state.live && !state.uri.isEmpty() && state.duration > 0;
+        return state != null && state.seekable();
     }
 
     private static int positionFor(int progress, int duration) {

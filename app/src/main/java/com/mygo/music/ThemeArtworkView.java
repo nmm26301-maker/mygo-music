@@ -2,12 +2,14 @@ package com.mygo.music;
 import android.content.Context;
 import android.graphics.*;
 import android.os.SystemClock;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewConfiguration;
 
 /** Own bounded album copy; each scene has its own geometry. Sound-driven marks use measured data only. */
 final class ThemeArtworkView extends View {
- private final Paint paint=new Paint(3);private final Matrix matrix=new Matrix();private Bitmap bitmap;private BitmapShader shader;
+ private final TextPaint paint=new TextPaint(3);private final Matrix matrix=new Matrix();private Bitmap bitmap;private BitmapShader shader;
  private String theme="dynamic",name="",artist="";private boolean playing,active=true,quiet,light;private float phase,progress,gain=1;private long frame;private int accent=0xffa0ddd8,style,frameIntervalMs;
  ThemeArtworkView(Context c){super(c);setLayerType(LAYER_TYPE_SOFTWARE,null);}
  void theme(String id,int color,boolean light,int style,float gain){this.theme=id;accent=color;this.light=light;this.style=style;this.gain=gain;invalidate();}
@@ -19,7 +21,7 @@ final class ThemeArtworkView extends View {
  void active(boolean value){advance();active=value;if(value)invalidate();}
  float phase(){advance();return phase;}
  private void cover(Canvas c,RectF r,float radius){paint.setColor(light?0xffcfdedb:0xff31515d);if(shader!=null){float s=Math.max(r.width()/bitmap.getWidth(),r.height()/bitmap.getHeight());matrix.setScale(s,s);matrix.postTranslate(r.centerX()-bitmap.getWidth()*s/2,r.centerY()-bitmap.getHeight()*s/2);shader.setLocalMatrix(matrix);paint.setShader(shader);}c.drawRoundRect(r,radius,radius,paint);paint.setShader(null);}
- private String fit(String s,float width){while(s.length()>1&&paint.measureText(s)>width)s=s.substring(0,s.length()-1);return s;}
+ private String fit(String s,float width){return TextUtils.ellipsize(s,paint,width,TextUtils.TruncateAt.END).toString();}
  @Override protected void onDraw(Canvas c){advance();float w=getWidth(),h=getHeight(),s=Math.min(w,h),cx=w/2,cy=h/2;paint.setShader(null);paint.setAlpha(255);paint.setStyle(Paint.Style.FILL);paint.clearShadowLayer();
   if(theme.equals("cassette")){float width=Math.min(w*.95f,h*1.62f),height=width*.63f,x=(w-width)/2,y=(h-height)/2;paint.setColor(0xff27353c);paint.setShadowLayer(s*.04f,0,s*.02f,0x99000000);c.drawRoundRect(x,y,x+width,y+height,width*.05f,width*.05f,paint);paint.clearShadowLayer();paint.setColor(0xffded4b9);c.drawRoundRect(x+width*.04f,y+height*.06f,x+width*.96f,y+height*.68f,width*.025f,width*.025f,paint);paint.setColor(accent);c.drawRect(x+width*.04f,y+height*.13f,x+width*.96f,y+height*.28f,paint);paint.setColor(0xff20323a);c.drawRoundRect(x+width*.12f,y+height*.34f,x+width*.88f,y+height*.60f,width*.02f,width*.02f,paint);
    for(int i=0;i<2;i++){float x0=x+width*(i==0?.28f:.72f),y0=y+height*.47f,r=width*(.073f+.041f*(i==0?1-progress:progress));paint.setColor(0xff72614d);c.drawCircle(x0,y0,r*1.2f,paint);paint.setColor(0xffd6d6cb);c.drawCircle(x0,y0,width*.065f,paint);c.save();c.rotate(phase*(i==0?2:2.2f),x0,y0);paint.setColor(0xff34444b);for(int k=0;k<6;k++){c.save();c.rotate(k*60,x0,y0);c.drawRect(x0-width*.012f,y0-width*.05f,x0+width*.012f,y0-width*.025f,paint);c.restore();}c.restore();paint.setColor(0xff27393d);c.drawCircle(x0,y0,width*.018f,paint);}paint.setTextAlign(Paint.Align.CENTER);paint.setColor(0xff20313a);paint.setTextSize(width*.043f);c.drawText(fit(name,width*.82f),cx,y+height*.24f,paint);paint.setColor(0xff81918e);Path lower=new Path();lower.moveTo(x+width*.18f,y+height*.96f);lower.lineTo(x+width*.27f,y+height*.73f);lower.lineTo(x+width*.73f,y+height*.73f);lower.lineTo(x+width*.82f,y+height*.96f);lower.close();c.drawPath(lower,paint);paint.setColor(0xff23353a);for(float k:new float[]{.29f,.71f})c.drawCircle(x+width*k,y+height*.86f,width*.025f,paint);paint.setTextSize(width*.028f);paint.setColor(0xffd5e3db);c.drawText("A · MYGO MUSIC",cx,y+height*.71f,paint);paint.setTextAlign(Paint.Align.LEFT);

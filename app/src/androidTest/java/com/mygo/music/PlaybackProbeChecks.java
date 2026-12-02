@@ -3,6 +3,12 @@ package com.mygo.music;
 import android.app.Instrumentation;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.content.Intent;
+import android.media.session.MediaController;
+import android.media.session.PlaybackState;
+import android.service.notification.StatusBarNotification;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.BufferedReader;
@@ -43,15 +49,27 @@ final class PlaybackProbeChecks {
             }
             actions.ui(()->PlaybackService.startQueue(activity,queue,0,0,65,false,false,"high"));
             check(held.started[0].await(8,TimeUnit.SECONDS),"first song did not open a probe socket");
-            actions.ui(()->{
-                check(service.snapshot().pauseAction()&&"准备音频".equals(service.snapshot().transportStatus()),
-                    "active preparation did not expose a pause action");
-                service.toggle();
-                check(!service.snapshot().pauseAction()&&"已暂停".equals(service.snapshot().transportStatus()),
-                    "pause during preparation did not expose a resume action");
-                service.toggle();
-                check(service.snapshot().pauseAction(),"resume during preparation did not restore the pause action");
-            });
+            MediaController controller=new MediaController(activity,service.token());
+            actions.helper.await(()->controller.getPlaybackState()!=null
+                &&controller.getPlaybackState().getState()==PlaybackState.STATE_BUFFERING,"system did not show preparation");
+            check(controller.getSessionActivity()!=null,"system card did not have a player entry");
+            check((controller.getPlaybackState().getActions()&PlaybackState.ACTION_SEEK_TO)==0,
+                "system exposed a seek before the duration was known");
+            controller.getTransportControls().seekTo(10000);
+            controller.getTransportControls().pause();
+            actions.helper.await(()->!service.snapshot().pauseAction()&&service.snapshot().loading
+                &&"已暂停".equals(service.snapshot().transportStatus())
+                &&controller.getPlaybackState().getState()==PlaybackState.STATE_PAUSED,
+                "system could not pause an in-flight preparation");
+            check(service.snapshot().position==0,"system seek moved a preparing song");
+            actions.helper.await(()->notificationShows(activity,service,"继续","已暂停"),
+                "notification still showed loading after pause");
+            controller.getTransportControls().play();
+            actions.helper.await(()->service.snapshot().pauseAction()
+                &&controller.getPlaybackState().getState()==PlaybackState.STATE_BUFFERING,
+                "system did not resume the pending preparation");
+            actions.helper.await(()->notificationShows(activity,service,"暂停","准备音频"),
+                "notification did not offer pause during preparation");
             actions.ui(service::next);
             check(held.started[1].await(8,TimeUnit.SECONDS),"second song did not open a probe socket");
             actions.ui(service::next);
@@ -61,6 +79,19 @@ final class PlaybackProbeChecks {
                 PlaybackService.Snapshot state=service.snapshot();
                 return state.index==2&&state.playing&&state.position>150&&state.error.isEmpty();
             },"previous probes blocked actual audio for the newest song");
+
+            actions.helper.await(()->(controller.getPlaybackState().getActions()&PlaybackState.ACTION_SEEK_TO)!=0,
+                "system never enabled seeking in a ready finite track");
+            actions.ui(()->{
+                PlaybackService.Snapshot before=service.snapshot();
+                Intent invalid=new Intent(activity,PlaybackService.class).setAction(PlaybackService.ACTION_QUEUE)
+                    .putExtra("index",41).putExtra("queue",queue.toString());
+                service.onStartCommand(invalid,0,0);
+                PlaybackService.Snapshot after=service.snapshot();
+                check(after.player==before.player&&after.generation==before.generation&&after.uri.equals(before.uri)
+                    &&after.error.isEmpty(),"invalid queue replacement changed the active song");
+            });
+            System.out.println("MYGO_SYSTEM_TRANSPORT_OK: preparation pause/resume, notification actions, guarded seek and atomic queue replacement");
 
             actions.ui(service::next);
             check(held.started[2].await(8,TimeUnit.SECONDS),"last probe did not open before Stop");
@@ -87,6 +118,18 @@ final class PlaybackProbeChecks {
             prefs.edit().putBoolean("auto_cache",autoCache).putString("play_quality",quality).commit();
             actions.helper.cleanup(source);
         }
+    }
+
+    private static boolean notificationShows(MainActivity activity,PlaybackService service,String action,String status){
+        NotificationManager manager=activity.getSystemService(NotificationManager.class);
+        for(StatusBarNotification item:manager.getActiveNotifications()){
+            Notification note=item.getNotification();
+            if(!service.token().equals(note.extras.getParcelable(Notification.EXTRA_MEDIA_SESSION)))continue;
+            CharSequence text=note.extras.getCharSequence(Notification.EXTRA_TEXT);
+            return note.actions!=null&&note.actions.length>1&&action.contentEquals(note.actions[1].title)
+                &&text!=null&&text.toString().contains(status);
+        }
+        return false;
     }
 
     private static void check(boolean value,String message){OfflinePlaybackChecks.check(value,message);}
