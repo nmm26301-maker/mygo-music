@@ -24,11 +24,62 @@ final class NowPlayingChecks {
     void screenshot(String name)throws Exception{test.waitForIdleSync();SystemClock.sleep(160);Bitmap bitmap=test.getUiAutomation().takeScreenshot();check(bitmap!=null,"full player screenshot missing");File folder=new File(context.getExternalFilesDir(null),"qa/now-playing");folder.mkdirs();try(FileOutputStream out=new FileOutputStream(new File(folder,name))){bitmap.compress(Bitmap.CompressFormat.PNG,100,out);}finally{bitmap.recycle();}}
     void clock(PlaybackService service,String uri,long generation)throws Exception{helper.await(()->{PlaybackService.Snapshot state=service.snapshot();return state.uri.equals(uri)&&state.generation>generation&&state.playing&&state.position>100;},"target native audio did not start");int position=service.snapshot().position;helper.await(()->service.snapshot().position>position+150,"native audio clock did not advance");}
     void targets(NowPlayingDialog page)throws Exception{for(View button:new View[]{page.play,page.previous,page.next,page.shuffle,page.repeat,page.favorite,page.queue,page.lyrics,page.quality}){Rect visible=new Rect();check(button.getGlobalVisibleRect(visible)&&visible.height()==button.getHeight()&&visible.width()==button.getWidth(),"full player clipped a primary action: "+button.getContentDescription());check(button.getWidth()>=page.dp(48)&&button.getHeight()>=page.dp(48),"full player shrank a touch target: "+button.getContentDescription()+" "+button.getWidth()+"x"+button.getHeight()+" minimum="+page.dp(48));}}
+    private void checkMiniProgress(MainActivity activity,PlaybackService service,String first,String second)throws Exception{
+        MiniPlayerProgress mini=(MiniPlayerProgress)FullPortChecks.field(activity,"miniProgress");
+        helper.await(()->mini.bar.isEnabled()&&mini.bar.getWidth()>0,"mini progress unavailable for the ready song");
+        ui(service::pause);
+        helper.await(()->!service.snapshot().playing,"mini seek fixture could not pause");
+        int held=service.snapshot().position;
+        long revision=(Long)FullPortChecks.field(service,"seekRevision");
+        int[] preview={0};
+        ui(()->{
+            seekEvent(mini.bar,MotionEvent.ACTION_DOWN,.25f);
+            seekEvent(mini.bar,MotionEvent.ACTION_MOVE,.63f);
+            preview[0]=mini.bar.getProgress();
+            int seconds=service.snapshot().duration*preview[0]/10000000;
+            check(preview[0]>5500&&mini.time.getText().toString().startsWith(String.format("%02d:%02d",seconds/60,seconds%60)),
+                "mini player did not show the target time");
+        });
+        SystemClock.sleep(620);
+        ui(()->{
+            check(mini.bar.getProgress()==preview[0],"mini refresh overwrote progress during drag");
+            check((Long)FullPortChecks.field(service,"seekRevision")==revision&&Math.abs(service.snapshot().position-held)<100,
+                "mini player sought before release");
+            seekEvent(mini.bar,MotionEvent.ACTION_CANCEL,.63f);
+            check((Long)FullPortChecks.field(service,"seekRevision")==revision&&mini.bar.getProgress()<preview[0],
+                "mini cancel changed playback or left a stale preview");
+            seekEvent(mini.bar,MotionEvent.ACTION_DOWN,.25f);
+            seekEvent(mini.bar,MotionEvent.ACTION_MOVE,.63f);
+            seekEvent(mini.bar,MotionEvent.ACTION_UP,.63f);
+            check((Long)FullPortChecks.field(service,"seekRevision")==revision+1,"one mini drag did not commit exactly one seek");
+        });
+        helper.await(()->!service.snapshot().playing&&service.snapshot().position>10000,"mini release did not seek the paused player");
+        screenshot("mini-player-position.png");
+        long firstGeneration=service.snapshot().generation;
+        ui(()->{
+            seekEvent(mini.bar,MotionEvent.ACTION_DOWN,.25f);
+            seekEvent(mini.bar,MotionEvent.ACTION_MOVE,.78f);
+            service.next();
+        });
+        helper.await(()->service.snapshot().uri.equals(second)&&service.snapshot().ready,"mini seek fixture did not switch songs");
+        ui(()->{
+            seekEvent(mini.bar,MotionEvent.ACTION_UP,.78f);
+            check((Long)FullPortChecks.field(service,"seekRevision")==revision+1,"mini drag sought into a different song");
+            PlaybackService.Snapshot live=new PlaybackService.Snapshot();
+            live.live=true;
+            mini.render(live);
+            check(!mini.bar.isEnabled()&&"直播".contentEquals(mini.time.getText()),"live mini progress was seekable or retained the prior time");
+            mini.render(service.snapshot());
+            service.previous();
+        });
+        clock(service,first,firstGeneration);
+        System.out.println("MYGO_MINI_PROGRESS_OK: held preview, no early seek, one release seek, cancellation, track replacement and live disable");
+    }
     void run()throws Exception{
         SharedPreferences prefs=context.getSharedPreferences("library",0);Map<String,?> original=new HashMap<>(prefs.getAll());prefs.edit().putBoolean("player_remember_theme",true).putString("player_theme","legacy").remove("selected_source").putBoolean("auto_cache",false).commit();MainActivity activity=(MainActivity)test.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));PlaybackService[] connected={null};helper.await(()->{connected[0]=(PlaybackService)FullPortChecks.field(activity,"playbackService");return connected[0]!=null;},"full player service missing");PlaybackService service=connected[0];NowPlayingDialog[] page={null};String lyricSource="full-player-lyrics";helper.cleanup(lyricSource);PluginManager manager=new PluginManager(activity);NativeAudioChecks transport=new NativeAudioChecks(test);ArrayList<File> artFiles=new ArrayList<>();ArrayList<String> uris=new ArrayList<>();File custom=PlayerBackground.photo(context),savedCustom=new File(context.getCacheDir(),"saved-player-background.jpg");boolean hadCustom=custom.isFile();if(hadCustom)check(custom.renameTo(savedCustom),"could not preserve existing custom background");
         try(NativeAudioChecks.Server server=transport.new Server(false)){
             JSONArray queue=new JSONArray();for(int i=0;i<2;i++){File file=new File(context.getCacheDir(),"full-player-art-"+i+".png");Bitmap art=Bitmap.createBitmap(320,320,Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(art);Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);paint.setShader(new LinearGradient(0,0,320,320,i==0?0xff246775:0xff5b456f,i==0?0xffa896b4:0xffd2a28e,Shader.TileMode.CLAMP));canvas.drawRect(0,0,320,320,paint);paint.setShader(null);paint.setColor(0x44ffffff);canvas.drawCircle(235,82,110,paint);paint.setColor(0x55363759);canvas.drawCircle(95,265,170,paint);try(FileOutputStream out=new FileOutputStream(file)){art.compress(Bitmap.CompressFormat.PNG,100,out);}finally{art.recycle();}artFiles.add(file);String uri=server.base()+"/quality-aac.m4a?track="+i;uris.add(uri);JSONObject track=new JSONObject().put("name",i==0?"夜航":"晨光").put("artists",new JSONArray().put(new JSONObject().put("name","播放体验测试"))).put("album",new JSONObject().put("name","原生播放实测").put("imageUrl",file.toURI().toString()));queue.put(new JSONObject().put("uri",uri).put("title",i==0?"夜航":"晨光").put("track",track));}
-            ui(()->{HashMap<String,String> saved=(HashMap<String,String>)FullPortChecks.field(activity,"localLyrics");for(String uri:uris)saved.put(uri,"[00:00.00]夜色里轻轻响起的旋律\n[00:02.00]沿着星光慢慢走向你\n[00:04.00]每一段熟悉的声音\n[00:06.00]都留下温柔的回忆\n[00:08.00]让心情跟着唱片转动\n[00:12.00]让每一次播放更加从容");prefs.edit().putInt(PlayerBackground.MODE,0).commit();service.clearQueue();PlaybackService.startQueue(context,queue,0,0,62,false,false,"high");});clock(service,uris.get(0),Long.MIN_VALUE);helper.await(()->service.snapshot().buffered>0&&service.snapshot().buffered<=100,"real HTTP player never reported buffered progress");PlaybackService.Snapshot initial=service.snapshot();
+            ui(()->{HashMap<String,String> saved=(HashMap<String,String>)FullPortChecks.field(activity,"localLyrics");for(String uri:uris)saved.put(uri,"[00:00.00]夜色里轻轻响起的旋律\n[00:02.00]沿着星光慢慢走向你\n[00:04.00]每一段熟悉的声音\n[00:06.00]都留下温柔的回忆\n[00:08.00]让心情跟着唱片转动\n[00:12.00]让每一次播放更加从容");prefs.edit().putInt(PlayerBackground.MODE,0).commit();service.clearQueue();PlaybackService.startQueue(context,queue,0,0,62,false,false,"high");});clock(service,uris.get(0),Long.MIN_VALUE);helper.await(()->service.snapshot().buffered>0&&service.snapshot().buffered<=100,"real HTTP player never reported buffered progress");checkMiniProgress(activity,service,uris.get(0),uris.get(1));PlaybackService.Snapshot initial=service.snapshot();
             ui(()->{((ImageView)FullPortChecks.field(activity,"coverArt")).performClick();page[0]=(NowPlayingDialog)FullPortChecks.field(activity,"nowPlayingDialog");check(page[0]!=null&&page[0].isShowing(),"mini-player cover did not open full player");check(((Boolean)FullPortChecks.field(page[0].cover,"motion"))!=((Boolean)FullPortChecks.field(page[0],"reduceMotion")),"record did not inherit the actual reduce-motion choice");page[0].cover.setMotion(true);});helper.await(()->page[0].title.getText().toString().equals("夜航")&&page[0].cover.getWidth()>0,"full player did not show live metadata");
             screenshot("record-initial.png");
             ui(()->{check(service.snapshot().player==initial.player&&service.snapshot().generation==initial.generation,"opening full player restarted native playback");targets(page[0]);check(page[0].play.getDrawable() instanceof android.graphics.drawable.VectorDrawable,"primary control is not a bundled native vector");page[0].refresh();check(page[0].progress.getSecondaryProgress()==service.snapshot().buffered*100,"displayed buffer was not the service's actual report");page[0].play.performClick();});helper.await(()->!service.snapshot().playing,"full player pause did not reach the service");helper.await(()->page[0].stage.timeline().lines.size()==6&&page[0].stage.getVisibility()==View.VISIBLE,"inline turntable lyrics did not load cached source timings");ui(()->{check(page[0].body.split,"reference landscape split was not selected");check(page[0].cover.getHeight()>=page[0].body.getHeight()*.50f,"record is too small on a short landscape screen");check(page[0].stage.getLeft()>page[0].progress.getWidth(),"lyrics overlap left record controls");page[0].refresh();});float pausedAngle=page[0].cover.angle();int paused=service.snapshot().position;SystemClock.sleep(180);check(Math.abs(page[0].cover.angle()-pausedAngle)<.1f,"paused record kept rotating");check(Math.abs(service.snapshot().position-paused)<100,"paused native clock kept moving");
