@@ -68,10 +68,32 @@ final class AudioQualitySwitch implements AutoCloseable {
     }
     private void probeClock(MediaPlayer candidate,Uri uri,HashMap<String,String> values,long started){
         if(closed||player!=candidate||decoded)return;
-        try{if(candidate.getCurrentPosition()>100){cancelNativeTimeout();candidate.pause();if(candidate.getDuration()>0){candidate.setOnSeekCompleteListener(mp->{if(closed||player!=mp)return;mp.setOnSeekCompleteListener(null);listener.prepared(this);});candidate.seekTo(0);}else listener.prepared(this);return;}
+        try{if(candidate.getCurrentPosition()>100){cancelNativeTimeout();candidate.pause();listener.prepared(this);return;}
             if(android.os.SystemClock.elapsedRealtime()-started>=1500&&!AudioDecodeJob.hasAudio(candidate)){decode(uri,values);return;}
             main.postDelayed(()->probeClock(candidate,uri,values,started),200);
         }catch(Exception error){fail(error.getMessage());}
+    }
+    void alignPlayback(int position,Runnable aligned){
+        MediaPlayer candidate=player;
+        if(liveSource){aligned.run();return;}
+        int duration=candidate.getDuration();
+        int target=Math.max(0,Math.min(position,duration-1));
+        if(duration<=0||target==0&&candidate.getCurrentPosition()==0){
+            aligned.run();
+            return;
+        }
+        cancelNativeTimeout();
+        nativeTimeout=()->{
+            if(!closed&&player==candidate)fail("新音质进度对齐超时，继续播放原音频");
+        };
+        main.postDelayed(nativeTimeout,12000);
+        candidate.setOnSeekCompleteListener(mp->{
+            if(closed||player!=mp)return;
+            cancelNativeTimeout();
+            mp.setOnSeekCompleteListener(null);
+            aligned.run();
+        });
+        candidate.seekTo(target);
     }
     private void decode(Uri uri,HashMap<String,String> values){
         if(closed)return;decoded=true;releasePlayer();

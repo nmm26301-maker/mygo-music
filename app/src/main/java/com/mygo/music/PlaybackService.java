@@ -412,10 +412,11 @@ public class PlaybackService extends Service {
     private void alignQualitySwitch(AudioQualitySwitch change){
         if(!currentQualitySwitch(change))return;
         try{
-            int target=Math.min(seekTarget>=0?seekTarget:position(),Math.max(0,change.player.getDuration()-1));long revision=seekRevision;
-            if(target==0){adoptQualitySwitch(change);return;}
-            change.player.setOnSeekCompleteListener(mp->{if(!currentQualitySwitch(change))return;if(revision!=seekRevision)alignQualitySwitch(change);else adoptQualitySwitch(change);});
-            change.player.seekTo(target);
+            int target=seekTarget>=0?seekTarget:position();long revision=seekRevision;
+            change.alignPlayback(target,()->{
+                if(!currentQualitySwitch(change))return;
+                if(revision!=seekRevision)alignQualitySwitch(change);else adoptQualitySwitch(change);
+            });
         }catch(Exception error){change.listener.failed(change,error.getMessage());}
     }
     private void adoptQualitySwitch(AudioQualitySwitch change){
@@ -424,7 +425,7 @@ public class PlaybackService extends Service {
         try{aligned=replacement.getCurrentPosition();replacement.setVolume(0,0);play=play&&requestFocus();if(play){replacement.start();applySavedSpeed(replacement);}}catch(Exception error){change.listener.failed(change,error.getMessage());return;}
         replacement.setOnPreparedListener(null);replacement.setOnSeekCompleteListener(null);
         releasePlayer();player=replacement;hlsPlayback=change.hlsPlayback;change.hlsPlayback=null;liveAacPlayback=change.liveAacPlayback;change.liveAacPlayback=null;liveSource=change.liveSource;livePausedAt=liveSource&&!play?SystemClock.elapsedRealtime():0;if(liveAacPlayback!=null)liveAacPlayback.setPaused(!play);decodedFile=change.temporary;audioInfo=change.info;streamKind=change.kind;stream=change.address.toString();headers=new HashMap<>(change.headers);currentCached=change.cached;sourceResolved=change.sourceResolved;codecAttempted=change.decoded;
-        buffered=change.cached||"file".equals(change.address.getScheme())?100:change.buffered;buffering=false;activeQuality=change.quality;quality=activeQuality;initialPosition=aligned;wanted=play;ready=true;loading=false;trackReported=false;qualityReload=acknowledged;qualityChange=null;
+        buffered=change.cached||"file".equals(change.address.getScheme())?100:change.buffered;buffering=false;activeQuality=change.quality;quality=activeQuality;initialPosition=aligned;lastKnownPosition=aligned;wanted=play;ready=true;loading=false;trackReported=false;qualityReload=acknowledged;qualityChange=null;
         cache.pin(currentCached?new File(change.address.getPath()):null);change.transferred();long request=++generation;attachPlaybackListeners(request,replacement,Uri.parse(stream),headers,currentCached);applyVolume();
         if(safePlaying()){armClockGuard();recordAndCache();}publish();
     }

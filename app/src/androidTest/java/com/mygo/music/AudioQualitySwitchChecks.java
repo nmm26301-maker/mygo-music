@@ -22,10 +22,41 @@ final class AudioQualitySwitchChecks {
         void serve(Socket client){try(Socket active=client){BufferedReader reader=new BufferedReader(new InputStreamReader(active.getInputStream(),"US-ASCII"));String first=reader.readLine(),line,range="";if(first==null)return;while((line=reader.readLine())!=null&&!line.isEmpty())if(line.toLowerCase(java.util.Locale.ROOT).startsWith("range:"))range=line.substring(6).trim();String path=first.split(" ")[1];byte[] body=path.contains("bad")?new byte[512]:audio;int status=path.contains("missing")?403:200,start=0,end=body.length-1;if(status==200&&range.matches("bytes=[0-9]+-[0-9]*")){String[] parts=range.substring(6).split("-",-1);start=Integer.parseInt(parts[0]);if(!parts[1].isEmpty())end=Math.min(end,Integer.parseInt(parts[1]));status=206;}if(start>=body.length||end<start)return;OutputStream out=active.getOutputStream();out.write(("HTTP/1.1 "+status+" Test\r\nContent-Type: audio/wav\r\nContent-Length: "+(end-start+1)+"\r\nAccept-Ranges: bytes\r\n"+(status==206?"Content-Range: bytes "+start+"-"+end+"/"+body.length+"\r\n":"")+"Connection: close\r\n\r\n").getBytes("US-ASCII"));if(!first.startsWith("HEAD"))out.write(body,start,end-start+1);out.flush();}catch(Exception ignored){}}
         public void close(){try{socket.close();}catch(Exception ignored){}workers.shutdownNow();}
     }
+    private void checkRewindOfAlignedReplacement(PluginManager manager,byte[] audio)throws Exception{
+        File file=File.createTempFile("quality-rewind-",".wav",context.getCacheDir());
+        try(FileOutputStream out=new FileOutputStream(file)){out.write(audio);}
+        int[] position={-1,-1};
+        String[] failure={""};
+        AudioQualitySwitch change=new AudioQualitySwitch(context,manager,AudioCache.shared(context),null,"lossless",0,
+            new AudioQualitySwitch.Listener(){
+                public void prepared(AudioQualitySwitch ignored){}
+                public void failed(AudioQualitySwitch ignored,String message){failure[0]=message;}
+            });
+        NowPlayingChecks actions=new NowPlayingChecks(test);
+        try{
+            actions.ui(()->{
+                MediaPlayer candidate=new MediaPlayer();
+                change.player=candidate;
+                candidate.setDataSource(file.getAbsolutePath());
+                candidate.prepare();
+                change.alignPlayback(6400,()->{
+                    position[0]=candidate.getCurrentPosition();
+                    change.alignPlayback(0,()->position[1]=candidate.isPlaying()?-2:candidate.getCurrentPosition());
+                });
+            });
+            helper.await(()->position[1]!=-1||!failure[0].isEmpty(),"replacement rewind never completed");
+            check(failure[0].isEmpty()&&Math.abs(position[0]-6400)<250&&position[1]>=0&&position[1]<120,
+                "returning a paused replacement to zero adopted its stale position: "+position[0]+" / "+position[1]+" "+failure[0]);
+        } finally {
+            actions.ui(change::close);
+            file.delete();
+        }
+    }
     void run()throws Exception{
         String id="quality-switch-fixture";helper.cleanup(id);SharedPreferences prefs=context.getSharedPreferences("library",0),data=context.getSharedPreferences("plugin_data_"+id,0);boolean oldCache=prefs.getBoolean("auto_cache",true);String oldQuality=prefs.getString("play_quality","high");prefs.edit().putBoolean("auto_cache",false).commit();
         MainActivity activity=(MainActivity)test.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));PlaybackService[] holder={null};helper.await(()->{holder[0]=(PlaybackService)FullPortChecks.field(activity,"playbackService");return holder[0]!=null;},"quality replacement service missing");PlaybackService service=holder[0];PluginManager manager=new PluginManager(activity);
         try(Server server=new Server()){
+            checkRewindOfAlignedReplacement(manager,server.audio);
             String script="export async function stream({id,quality}){const mode=host.storage.get('mode')||'ok';host.storage.set('request',quality);if(quality!=='high')await new Promise(r=>setTimeout(r,900));if(quality==='lossless'&&mode==='auth'){const e=Error('fixture membership authorization failed');e.code='signIn';throw e;}const path=quality==='lossless'&&mode==='http'?'missing':quality==='lossless'&&mode==='decoder'?'bad':'song';return {url:'"+server.base()+"/'+path,type:'wav',quality,sampleRate:8000,bitDepth:16};}export function played(){host.storage.set('played',(host.storage.get('played')||0)+1);}export function signIn(){return {id:'fixture'};}";
             helper.install(manager,id,"stream",new JSONArray(),script);
             JSONArray queue=new JSONArray().put(new JSONObject().put("uri","plugin://"+id+"?id=one").put("title","Quality original")).put(new JSONObject().put("uri","plugin://"+id+"?id=two").put("title","Quality next"));
@@ -50,6 +81,12 @@ final class AudioQualitySwitchChecks {
             helper.await(()->!service.snapshot().qualitySwitching&&service.snapshot().requestedQuality.equals("standard"),"latest rapid quality choice did not win");
             test.runOnMainSync(service::resume);helper.await(()->service.snapshot().playing&&service.snapshot().position>4500,"rapid paused changes did not resume actual audio");SystemClock.sleep(150);
             check(data.getString("played","").equals("1"),"rapid paused quality changes duplicated source played acknowledgements");
+            test.runOnMainSync(()->{service.changeQuality("high");service.pause();service.seek(8000);service.seek(0);});
+            helper.await(()->{
+                PlaybackService.Snapshot state=service.snapshot();
+                return !state.qualitySwitching&&state.requestedQuality.equals("high")&&!state.playing&&state.position<180;
+            },"latest zero-position request was lost during a paused quality replacement");
+            System.out.println("MYGO_QUALITY_ZERO_ALIGNMENT_OK: real replacement rewound after a nonzero alignment; rapid latest-zero seek preserved on a paused source swap");
             test.runOnMainSync(()->{service.pause();service.changeQuality("lossless");service.next();});
             helper.await(()->service.snapshot().title.equals("Quality next")&&service.snapshot().ready&&!service.snapshot().qualitySwitching,"next track was blocked by an obsolete quality request");
             SystemClock.sleep(1100);test.runOnMainSync(()->check(service.snapshot().title.equals("Quality next"),"old quality callback resurrected the previous track"));
