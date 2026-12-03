@@ -92,10 +92,10 @@ final class MiniPlayerProgress extends LinearLayout {
         bar.setEnabled(available);
         bar.setSecondaryProgress(available ? Math.max(0, Math.min(100, state.buffered)) * (SCALE / 100) : 0);
         if (scrubbing && gesture != null) return;
-        bar.setProgress(available ? (int) (state.position * (long) SCALE / state.duration) : 0);
+        bar.setProgress(available ? (int) (state.seekPosition() * (long) SCALE / state.duration) : 0);
         String status = state == null ? "" : state.transportStatus();
         if (!status.isEmpty()) setTime(status);
-        else if (available) showTime(state.position, state.duration);
+        else if (available) showTime(state.seekPosition(), state.duration);
         else setTime(state != null && state.live ? "直播" : "");
     }
 

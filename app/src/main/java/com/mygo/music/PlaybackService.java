@@ -18,8 +18,9 @@ public class PlaybackService extends Service {
     static final String ACTION_OPEN_PLAYER="com.mygo.music.OPEN_PLAYER";
     interface Listener {void changed(Snapshot snapshot);}
     static final class Snapshot {
-        MediaPlayer player;boolean playRequested;long queueRevision;float speed=1;boolean buffering;int buffered,queueSize;boolean ready,loading,playing,remote,shuffle,repeat,qualitySwitching,offlineOnly,live,cacheHit;String toneInfo="",qualityIssue="",failedQuality="";long sleepRemaining;boolean sleepAfterTrack;long qualityIssueId;String uri="",title="",error="",source="",stream="",requestedQuality=AudioQuality.DEFAULT,qualityInfo="";long errorId,generation;int position,duration,volume,index;HashMap<String,String> headers=new HashMap<>();JSONObject track;
+        MediaPlayer player;boolean playRequested;long queueRevision;float speed=1;boolean buffering;int buffered,queueSize;boolean ready,loading,playing,remote,shuffle,repeat,qualitySwitching,offlineOnly,live,cacheHit;String toneInfo="",qualityIssue="",failedQuality="";long sleepRemaining;boolean sleepAfterTrack;long qualityIssueId;String uri="",title="",error="",source="",stream="",requestedQuality=AudioQuality.DEFAULT,qualityInfo="";long errorId,generation;int position,duration,volume,index,seekTarget=-1;HashMap<String,String> headers=new HashMap<>();JSONObject track;
         boolean pauseAction(){return loading||buffering?playRequested:playing;}
+        int seekPosition(){return seekTarget>=0?seekTarget:position;}
         boolean seekable(){return ready&&!live&&!uri.isEmpty()&&duration>0;}
         String artist(){
             if(track==null)return "";
@@ -55,6 +56,7 @@ public class PlaybackService extends Service {
     private final PlaybackLoudness loudness=new PlaybackLoudness();private JSONObject audioInfo=new JSONObject();private final RemoteCompletion remoteCompletion=new RemoteCompletion();
     private boolean codecAttempted,sourceResolved,qualityReload;private File decodedFile;
     private AudioQualitySwitch qualityChange;private String activeQuality=AudioQuality.DEFAULT,qualityIssue="",failedQuality="";private long qualityIssueId,seekRevision;
+    private int seekingTo=-1,seekTarget=-1;
     private HlsPlayback hlsPlayback;private LiveAacPlayback liveAacPlayback;private boolean liveSource;private long livePausedAt;private Runnable prepareTimeout,clockGuard;
     private boolean buffering;private int buffered;private MediaPlayer player;private HashMap<String,String> headers=new HashMap<>();private PluginManager plugins;private PluginRemote remote;private AudioCache cache;private SharedPreferences prefs;private AudioManager audio;private MediaSession session;private long sessionId;private int notificationId=7;private AudioFocusRequest focusRequest;private VolumeProvider remoteVolume;
     private MediaMetadata publishedMetadata;
@@ -133,7 +135,7 @@ public class PlaybackService extends Service {
     void addListener(Listener listener){for(WeakReference<Listener> reference:listeners)if(reference.get()==listener)return;listeners.add(new WeakReference<>(listener));listener.changed(snapshot());}
     void removeListener(Listener listener){listeners.removeIf(reference->reference.get()==null||reference.get()==listener);}
     MediaSession.Token token(){return session.getSessionToken();}
-    Snapshot snapshot(){Snapshot value=new Snapshot();value.queueRevision=queueRevision;value.speed=speed;value.buffering=buffering;value.buffered=buffered;value.queueSize=queue.size();value.sleepRemaining=Math.max(0,sleepDeadline-SystemClock.elapsedRealtime());value.sleepAfterTrack=!sleepEndTrack.isEmpty();value.toneInfo=remote.active()?"远程播放的音效由设备端控制":!ready?(prefs.getBoolean("tone_enabled",false)?"均衡器已保存，等待本机播放":"均衡器未启用"):tone.status;value.qualitySwitching=qualityChange!=null;value.qualityIssue=qualityIssue;value.failedQuality=failedQuality;value.qualityIssueId=qualityIssueId;value.offlineOnly=offlineOnly();value.cacheHit=currentCached&&!sourceResolved;value.live=liveSource;value.requestedQuality=quality;value.qualityInfo=remote.active()?"远程设备控制音质":liveSource?"AAC 直播 · 原始编码"+(liveAacPlayback!=null&&liveAacPlayback.sampleRate()>0?" · "+(liveAacPlayback.sampleRate()/1000.0)+" kHz":""):AudioQuality.describe(audioInfo);if(value.offlineOnly)value.qualityInfo="离线缓存 · "+AudioQuality.label(quality)+"\n"+value.qualityInfo;value.player=player;value.ready=ready;value.loading=loading;value.playRequested=wanted;value.remote=remote.active();value.playing=remote.active()?remote.playing():ready&&player!=null&&safePlaying();value.position=position();value.duration=duration();value.index=index;value.volume=percent;value.shuffle=shuffle;value.repeat=repeat;value.error=error;value.errorId=errorId;value.generation=generation;value.stream=stream;value.headers=new HashMap<>(headers);if(index>=0&&index<queue.size()){value.uri=queue.get(index).optString("uri");value.title=queue.get(index).optString("title","歌曲");value.track=queue.get(index).optJSONObject("track");Uri uri=Uri.parse(value.uri);if("plugin".equals(uri.getScheme()))value.source=uri.getAuthority();}return value;}
+    Snapshot snapshot(){Snapshot value=new Snapshot();value.queueRevision=queueRevision;value.speed=speed;value.buffering=buffering;value.buffered=buffered;value.queueSize=queue.size();value.sleepRemaining=Math.max(0,sleepDeadline-SystemClock.elapsedRealtime());value.sleepAfterTrack=!sleepEndTrack.isEmpty();value.toneInfo=remote.active()?"远程播放的音效由设备端控制":!ready?(prefs.getBoolean("tone_enabled",false)?"均衡器已保存，等待本机播放":"均衡器未启用"):tone.status;value.qualitySwitching=qualityChange!=null;value.qualityIssue=qualityIssue;value.failedQuality=failedQuality;value.qualityIssueId=qualityIssueId;value.offlineOnly=offlineOnly();value.cacheHit=currentCached&&!sourceResolved;value.live=liveSource;value.requestedQuality=quality;value.qualityInfo=remote.active()?"远程设备控制音质":liveSource?"AAC 直播 · 原始编码"+(liveAacPlayback!=null&&liveAacPlayback.sampleRate()>0?" · "+(liveAacPlayback.sampleRate()/1000.0)+" kHz":""):AudioQuality.describe(audioInfo);if(value.offlineOnly)value.qualityInfo="离线缓存 · "+AudioQuality.label(quality)+"\n"+value.qualityInfo;value.player=player;value.ready=ready;value.loading=loading;value.playRequested=wanted;value.remote=remote.active();value.playing=remote.active()?remote.playing():ready&&player!=null&&safePlaying();value.position=position();value.duration=duration();value.seekTarget=seekTarget;value.index=index;value.volume=percent;value.shuffle=shuffle;value.repeat=repeat;value.error=error;value.errorId=errorId;value.generation=generation;value.stream=stream;value.headers=new HashMap<>(headers);if(index>=0&&index<queue.size()){value.uri=queue.get(index).optString("uri");value.title=queue.get(index).optString("title","歌曲");value.track=queue.get(index).optJSONObject("track");Uri uri=Uri.parse(value.uri);if("plugin".equals(uri.getScheme()))value.source=uri.getAuthority();}return value;}
     private boolean safePlaying(){try{return player.isPlaying();}catch(Exception ignored){return false;}}
     private int position(){
         try{
@@ -210,7 +212,7 @@ public class PlaybackService extends Service {
             if(cached||"file".equals(address.getScheme()))buffered=100;
             try{
                 applyVolume();
-                if(initialPosition>0&&!liveSource&&mp.getDuration()>0)mp.seekTo(Math.min(initialPosition,mp.getDuration()-1));
+                if(initialPosition>0&&!liveSource&&mp.getDuration()>0)requestNativeSeek(Math.min(initialPosition,mp.getDuration()-1));
                 if(wanted&&requestFocus()){mp.start();applySavedSpeed(mp);}else wanted=false;
             }catch(IllegalStateException failure){fail("音频无法开始播放，请重试");return;}
             if(liveAacPlayback!=null)liveAacPlayback.setPaused(!wanted);
@@ -233,6 +235,19 @@ public class PlaybackService extends Service {
         if(liveSource){fail("直播音频未开始播放，请重新连接");return;}decode(request,Uri.parse(stream),new HashMap<>(headers),false);
     }
     private void attachPlaybackListeners(long request,MediaPlayer created,Uri address,HashMap<String,String> values,boolean cached){
+        created.setOnSeekCompleteListener(mp->{
+            if(closed||request!=generation||player!=mp||seekingTo<0)return;
+            int completed=seekingTo;
+            seekingTo=-1;
+            if(seekTarget!=completed){
+                try{requestNativeSeek(seekTarget);}
+                catch(IllegalStateException failure){fail("音频跳转失败，请重试");}
+            }else{
+                seekTarget=-1;
+                armClockGuard();
+                publish();
+            }
+        });
         created.setOnBufferingUpdateListener((mp,percent)->{if(request!=generation||closed||player!=mp)return;int next=cached||"file".equals(address.getScheme())?100:Math.max(0,Math.min(100,percent));if(buffered!=next){buffered=next;publish();}});
         created.setOnInfoListener((mp,what,extra)->{if(request!=generation||closed||player!=mp)return false;if(what==MediaPlayer.MEDIA_INFO_BUFFERING_START||what==MediaPlayer.MEDIA_INFO_BUFFERING_END){buffering=what==MediaPlayer.MEDIA_INFO_BUFFERING_START;publish();}return false;});
         created.setOnCompletionListener(mp->{if(request!=generation||closed||player!=mp||!wanted)return;if(finishSleepTrack())return;if(repeat)resolve(index,0,true);else next();});
@@ -397,7 +412,7 @@ public class PlaybackService extends Service {
     private void alignQualitySwitch(AudioQualitySwitch change){
         if(!currentQualitySwitch(change))return;
         try{
-            int target=Math.min(position(),Math.max(0,change.player.getDuration()-1));long revision=seekRevision;
+            int target=Math.min(seekTarget>=0?seekTarget:position(),Math.max(0,change.player.getDuration()-1));long revision=seekRevision;
             if(target==0){adoptQualitySwitch(change);return;}
             change.player.setOnSeekCompleteListener(mp->{if(!currentQualitySwitch(change))return;if(revision!=seekRevision)alignQualitySwitch(change);else adoptQualitySwitch(change);});
             change.player.seekTo(target);
@@ -413,13 +428,20 @@ public class PlaybackService extends Service {
         cache.pin(currentCached?new File(change.address.getPath()):null);change.transferred();long request=++generation;attachPlaybackListeners(request,replacement,Uri.parse(stream),headers,currentCached);applyVolume();
         if(safePlaying()){armClockGuard();recordAndCache();}publish();
     }
+    // MediaPlayer seeks asynchronously. Keep one active request and the latest desired position.
+    private void requestNativeSeek(int target){
+        seekTarget=target;
+        if(seekingTo>=0)return;
+        player.seekTo(target);
+        seekingTo=target;
+    }
     void seek(int position){
         int length=duration();
         if(closed||!ready||liveSource||length<=0)return;
         int target=Math.max(0,Math.min(position,length-1));
         if(remote.active())remote.seek(target);
         else if(player!=null){
-            try{player.seekTo(target);}
+            try{requestNativeSeek(target);}
             catch(IllegalStateException failure){fail("音频跳转失败，请重试");return;}
         }else return;
         AudioAnalysis.reset();seekRevision++;remoteCompletion.resume();initialPosition=target;lastKnownPosition=target;
@@ -469,7 +491,7 @@ public class PlaybackService extends Service {
     void refreshVolume(){applyVolume();publish();}
     private void applyVolume(){if(ready&&player!=null)loudness.apply(player,percent,ducked,prefs.getBoolean("normalize",true),audioInfo,tone.apply(player,prefs));}
     private void cancelPrepareTimeout(){if(prepareTimeout!=null){main.removeCallbacks(prepareTimeout);prepareTimeout=null;}}
-    private void releasePlayer(){cancelPlaybackProbe();AudioAnalysis.reset();speedTarget=null;appliedSpeed=1;buffering=false;buffered=0;cancelClockGuard();cancelPrepareTimeout();if(hlsPlayback!=null){hlsPlayback.close();hlsPlayback=null;}if(liveAacPlayback!=null){liveAacPlayback.close();liveAacPlayback=null;}liveSource=false;livePausedAt=0;ready=false;tone.close();loudness.close();if(decodedFile!=null){decodedFile.delete();decodedFile=null;}if(player!=null){player.setOnPreparedListener(null);player.setOnCompletionListener(null);player.setOnErrorListener(null);player.setOnBufferingUpdateListener(null);player.setOnInfoListener(null);player.release();player=null;}}
+    private void releasePlayer(){seekingTo=-1;seekTarget=-1;cancelPlaybackProbe();AudioAnalysis.reset();speedTarget=null;appliedSpeed=1;buffering=false;buffered=0;cancelClockGuard();cancelPrepareTimeout();if(hlsPlayback!=null){hlsPlayback.close();hlsPlayback=null;}if(liveAacPlayback!=null){liveAacPlayback.close();liveAacPlayback=null;}liveSource=false;livePausedAt=0;ready=false;tone.close();loudness.close();if(decodedFile!=null){decodedFile.delete();decodedFile=null;}if(player!=null){player.setOnPreparedListener(null);player.setOnCompletionListener(null);player.setOnSeekCompleteListener(null);player.setOnErrorListener(null);player.setOnBufferingUpdateListener(null);player.setOnInfoListener(null);player.release();player=null;}}
     private void fail(String message){if(closed)return;keepRecoveryPosition();clearSleepTimer();cancelQualitySwitch();qualityIssue="";error=message==null||message.isEmpty()?"播放失败":message;errorId++;wanted=false;loading=false;resumeAfterFocus=false;remote.clear(true);releasePlayer();cache.pin(null);abandonFocus();publish();}
     private void persist(Snapshot state){if(!state.uri.isEmpty())prefs.edit().putString("last_uri",state.uri).putInt("last_pos",state.position).putBoolean("last_offline",state.offlineOnly).putString("last_cache_quality",state.offlineOnly?quality:"").apply();}
     private void publish(){
